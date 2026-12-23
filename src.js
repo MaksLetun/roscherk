@@ -3,13 +3,17 @@ import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { PDFDocument, degrees } from 'pdf-lib';
 import { placementOptions } from './geometry.js';
 import { renderText } from './text-renderer.js';
+import { cleanInk } from './image-cleanup.js';
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 const $ = id => document.getElementById(id);
 let bytes, pdf, filename, signature, sourceImage, pageNumber = 1, marks = [], selected, viewport, rendering = false;
+let imageCrop = null, pendingCrop = null;
 let textBusy = false, previewVersion = 0, previewReady = false;
 const message = (text, error = false) => { $('status').textContent = text; $('status').classList.toggle('error', error); };
 function controls() {
-  $('add').disabled = !pdf || !signature || rendering;
+  $('add').disabled = !pdf || !signature || rendering || textBusy;
+  $('cropImage').disabled = !sourceImage || rendering || textBusy;
+  $('updateImage').disabled = !selected || selected.type === 'text' || !signature || rendering || textBusy;
   $('download').disabled = !marks.length || rendering || textBusy;
   $('prev').disabled = !pdf || pageNumber === 1 || rendering || textBusy;
   $('next').disabled = !pdf || pageNumber === pdf.numPages || rendering || textBusy;
@@ -75,30 +79,37 @@ $('pdfInput').onchange = e => loadPdf(e.target.files[0]);
 for (const event of ['dragover', 'dragleave', 'drop']) $('pdfDrop').addEventListener(event, e => { e.preventDefault(); $('pdfDrop').classList.toggle('drag', event === 'dragover'); if (event === 'drop') loadPdf(e.dataTransfer.files[0]); });
 function processSignature() {
   if (!sourceImage) return;
-  const canvas = document.createElement('canvas'); const scale = Math.min(1, 1800 / Math.max(sourceImage.width, sourceImage.height));
-  canvas.width = Math.max(1, Math.round(sourceImage.width * scale)); canvas.height = Math.max(1, Math.round(sourceImage.height * scale));
-  const ctx = canvas.getContext('2d'); ctx.drawImage(sourceImage, 0, 0, canvas.width, canvas.height);
+  const crop = imageCrop || {x:0,y:0,w:1,h:1};
+  const sw = sourceImage.width * crop.w, sh = sourceImage.height * crop.h;
+  const canvas = document.createElement('canvas'); const scale = Math.min(1, 1800 / Math.max(sw, sh));
+  canvas.width = Math.max(1, Math.round(sw * scale)); canvas.height = Math.max(1, Math.round(sh * scale));
+  const ctx = canvas.getContext('2d'); ctx.drawImage(sourceImage, sourceImage.width*crop.x, sourceImage.height*crop.y, sw, sh, 0, 0, canvas.width, canvas.height);
   const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height);
-  if ($('removeWhite').checked) for (let i = 0; i < pixels.data.length; i += 4) { const white = Math.min(pixels.data[i], pixels.data[i+1], pixels.data[i+2]); pixels.data[i+3] = Math.round(pixels.data[i+3] * (1 - Math.max(0, (white - 190) / 65))); }
+  let cleanup;
+  $('cleanupSettings').hidden = !$('removeWhite').checked;
+  $('cleanupLabel').value = `${$('cleanupStrength').value}%`;
+  if ($('removeWhite').checked) cleanup = cleanInk(pixels, {mode:$('cleanupMode').value, strength:Number($('cleanupStrength').value)});
   ctx.putImageData(pixels, 0, 0);
   let left = canvas.width, top = canvas.height, right = -1, bottom = -1;
   for (let y = 0; y < canvas.height; y++) for (let x = 0; x < canvas.width; x++) if (pixels.data[(y * canvas.width + x) * 4 + 3] > 15) { left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = Math.max(bottom, y); }
-  if (right < left) { signature = null; $('signaturePreview').hidden = true; controls(); return message('На картинке не видно подписи. Попробуйте другую или отключите удаление фона.', true); }
+  if (right < left) { signature = null; $('signaturePreview').hidden = true; controls(); return message('Чернила не найдены. Уменьшите очистку, смените режим или выберите другую область фото.', true); }
   const cropped = document.createElement('canvas'); cropped.width = right - left + 1; cropped.height = bottom - top + 1;
   cropped.getContext('2d').drawImage(canvas, left, top, cropped.width, cropped.height, 0, 0, cropped.width, cropped.height);
   signature = { image: cropped.toDataURL('image/png'), ratio: cropped.width / cropped.height };
   $('signaturePreview').src = signature.image; $('signaturePreview').hidden = false; controls();
-  message($('removeWhite').checked ? 'Фон подписи удалён. Можно добавлять её в документ.' : 'Подпись загружена с исходным фоном.');
+  message($('removeWhite').checked ? `Фон подписи удалён. ${cleanup.mode === 'blue' ? 'Режим синих / фиолетовых чернил.' : cleanup.mode === 'transparent' ? 'PNG уже прозрачный.' : 'Оставлены тёмные чернила. Чёрный печатный текст нужно исключить выбором области.'}` : 'Подпись загружена с исходным фоном.');
 }
 $('signatureInput').onchange = async e => {
   const file = e.target.files[0]; if (!file) return;
   try {
     if (file.size > 10 * 1024 * 1024 || !['image/png','image/jpeg'].includes(file.type)) throw new Error('Нужна картинка PNG или JPG до 10 МБ.');
-    const bitmap = await createImageBitmap(file); if (sourceImage) sourceImage.close(); sourceImage = bitmap; $('removeWhite').checked = true; processSignature();
+    const bitmap = await createImageBitmap(file); if (sourceImage) sourceImage.close(); sourceImage = bitmap; imageCrop = null; $('removeWhite').checked = true; processSignature();
   } catch (error) { message(error.message || 'Не удалось открыть картинку.', true); }
   e.target.value = '';
 };
 $('removeWhite').onchange = processSignature;
+$('cleanupMode').onchange = processSignature;
+$('cleanupStrength').oninput = processSignature;
 $('add').onclick = () => {
   let w = .25, h = w * viewport.width / (signature.ratio * viewport.height);
   if (h > .7) { w *= .7 / h; h = .7; }
@@ -186,3 +197,33 @@ async function placeText(update = false) {
 $('addText').onclick = () => placeText();
 $('updateText').onclick = () => placeText(true);
 $('reset').onclick = () => { if (rendering || textBusy) return; location.reload(); };
+
+$('updateImage').onclick = () => {
+  if (!selected || selected.type === 'text' || !signature || rendering) return;
+  selected.image = signature.image; selected.ratio = signature.ratio;
+  selected.h = selected.w * viewport.width / (signature.ratio * viewport.height);
+  if (selected.h > .95) { selected.w *= .95 / selected.h; selected.h = .95; }
+  selected.x = Math.min(selected.x, 1 - selected.w); selected.y = Math.min(selected.y, 1 - selected.h);
+  drawMarks(); message('Выбранная картинка обновлена. Скачайте PDF заново.');
+};
+function showCropSelection() {
+  const el = $('cropSelection'); el.hidden = !pendingCrop;
+  if (pendingCrop) Object.assign(el.style, {left:`${pendingCrop.x*100}%`,top:`${pendingCrop.y*100}%`,width:`${pendingCrop.w*100}%`,height:`${pendingCrop.h*100}%`});
+  $('cropApply').disabled = !pendingCrop || pendingCrop.w < .005 || pendingCrop.h < .005;
+}
+$('cropImage').onclick = () => {
+  if (!sourceImage) return;
+  const canvas = $('cropCanvas'), scale = Math.min(1, 900/sourceImage.width, 650/sourceImage.height);
+  canvas.width = Math.round(sourceImage.width*scale); canvas.height = Math.round(sourceImage.height*scale);
+  canvas.getContext('2d').drawImage(sourceImage,0,0,canvas.width,canvas.height);
+  pendingCrop = imageCrop ? {...imageCrop} : null; showCropSelection(); $('cropDialog').showModal();
+};
+$('cropSurface').onpointerdown = e => {
+  e.preventDefault(); const el = $('cropSurface'), rect = el.getBoundingClientRect();
+  const point = event => ({x:Math.max(0,Math.min(1,(event.clientX-rect.left)/rect.width)),y:Math.max(0,Math.min(1,(event.clientY-rect.top)/rect.height))});
+  const start = point(e); el.setPointerCapture(e.pointerId);
+  el.onpointermove = move => {const end=point(move);pendingCrop={x:Math.min(start.x,end.x),y:Math.min(start.y,end.y),w:Math.abs(end.x-start.x),h:Math.abs(end.y-start.y)};showCropSelection();};
+  el.onpointerup = el.onpointercancel = () => {el.onpointermove=null;};
+};
+$('cropApply').onclick = () => {if($('cropApply').disabled)return;imageCrop={...pendingCrop};$('cropDialog').close();processSignature();};
+$('cropReset').onclick = () => {imageCrop=null;pendingCrop=null;$('cropDialog').close();processSignature();};
