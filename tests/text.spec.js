@@ -95,5 +95,5 @@ test('thin pen narrows strokes and saves ink settings per text block',async({pag
   await expect(page.locator('#inkLabel')).toHaveText('82%');await expect(page.locator('#addText')).toBeEnabled();const thin=await measure();
   expect(thin.coverage).toBeLessThan(original.coverage*.97);expect(thin.maxAlpha).toBeLessThanOrEqual(210);expect(thin.maxAlpha).toBeGreaterThan(150);
   await page.locator('#addText').click();await page.locator('#textStroke').selectOption('original');await page.locator('#textInk').fill('100');
-  await page.locator('.placed').focus();await expect(page.locator('#textStroke')).toHaveValue('thin');await expect(page.locator('#textInk')).toHaveValue('82');
+  await page.locator('#newText').click();await page.locator('.placed').focus();await expect(page.locator('#textStroke')).toHaveValue('thin');await expect(page.locator('#textInk')).toHaveValue('82');
 });
