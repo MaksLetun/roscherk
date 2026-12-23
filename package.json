@@ -1,0 +1,36 @@
+{
+  "name": "roscherk",
+  "private": true,
+  "version": "1.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "node prepare-assets.mjs && vite --host 127.0.0.1 --port 5180",
+    "build": "node prepare-assets.mjs && vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 5180",
+    "test": "playwright test",
+    "serve": "node server.mjs --lan",
+    "start": "node server.mjs",
+    "test:server": "node --test tests/server.test.mjs"
+  },
+  "dependencies": {
+    "pdf-lib": "1.17.1",
+    "pdfjs-dist": "5.4.624"
+  },
+  "devDependencies": {
+    "vite": "6.4.1",
+    "@playwright/test": "1.58.2"
+  },
+  "description": "Local-first PDF signing with transparent signatures, stamps and handwritten Cyrillic text",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "overrides": {
+    "rollup": "npm:@rollup/wasm-node@4.59.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/MaksLetun/roscherk.git"
+  },
+  "homepage": "https://github.com/MaksLetun/roscherk#readme"
+}

@@ -1,0 +1,12 @@
+node_modules/
+dist/
+test-results/
+public/pdf-assets/
+.DS_Store
+.env
+.env.*
+!.env.example
+playwright-report/
+*.pdf
+*.heic
+*.HEIC
